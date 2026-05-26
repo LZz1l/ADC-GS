@@ -17,14 +17,14 @@ SCENE_LIST=(
     # flame_salmon_frag3
     # flame_salmon_frag4
     # flame_steak
-    sear_steak
+    sear_steak_mt
 
     # Train
 )
 
 for SCENE in "${SCENE_LIST[@]}"; do
     echo "Processing scene: $SCENE"
-    CONFIG=$SCENE
+    CONFIG=${SCENE}
 
     # # # 运行训练脚本并在后台运行
     nohup python train.py -s $GT_PATH/$SCENE --port $(expr $PORT_BASE + $GPU) --model_path $SAVE_PATH/$DATASET/$CONFIG --expname $DATASET/$SCENE --configs arguments/$DATASET/$CONFIG.py -r 2&

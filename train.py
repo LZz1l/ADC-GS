@@ -210,6 +210,14 @@ def scene_reconstruction(dataset, opt, hyper, pipe, testing_iterations, saving_i
             rate_loss = opt.lambda_rate_control * bpp
             loss = loss + (rate_loss if iteration > opt.rate_control_start_iter else 0.)
 
+        # Motion-Causal Token regularization (sparse assignment + residual suppression).
+        # Active only when motion tokens are enabled and after warmup.
+        if getattr(hyper, "use_motion_tokens", False) and iteration > getattr(opt, "motion_loss_start_iter", 0):
+            mt = gaussians.deformation.motion_token
+            if mt is not None:
+                loss = loss + opt.lambda_motion_sparse * mt.sparse_loss()
+                loss = loss + opt.lambda_motion_res * mt.residual_loss()
+
         psnr_ = psnr(image_tensor, gt_image_tensor).mean().double()
         for i in range(len(Ll1_items)):
             loss_list[cam_no_list[i], frame_no_list[i]] = Ll1_items[i].item()

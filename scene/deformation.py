@@ -11,6 +11,8 @@ import torch.nn.functional as F
 from torch.utils.cpp_extension import load
 import torch.nn.init as init
 
+from scene.motion_token import MotionCausalTokenModule
+
 
 class deform_network(nn.Module):
     def __init__(self, D=8, W=256, min_embeddings=30, max_embeddings=150, num_frames=300, num_cam=None, args=None,):
@@ -34,6 +36,19 @@ class deform_network(nn.Module):
         else:
             self.weight = torch.nn.Parameter(torch.normal(0., 0.01/np.sqrt(self.temporal_embedding_dim),size=(max_embeddings, self.temporal_embedding_dim)))
         self.offsets = torch.nn.Parameter(torch.zeros((30, 1)))  # hard coded the upper limit of the num cameras (adjust as necessary)
+
+        self.use_motion_tokens = bool(getattr(args, "use_motion_tokens", False))
+        if self.use_motion_tokens:
+            self.motion_token = MotionCausalTokenModule(
+                feat_dim=self.gaussian_embedding_dim,
+                time_emb_dim=self.temporal_embedding_dim,
+                num_tokens=getattr(args, "num_motion_tokens", 32),
+                token_dim=getattr(args, "motion_token_dim", 64),
+                hidden_dim=getattr(args, "motion_token_hidden", 128),
+                residual_hidden=getattr(args, "motion_residual_hidden", 32),
+            )
+        else:
+            self.motion_token = None
 
     def create_net(self):
         self.feature_out = [nn.Linear(self.temporal_embedding_dim + self.gaussian_embedding_dim, self.W)]
@@ -101,7 +116,7 @@ class deform_network(nn.Module):
 
     def forward(self, point, scales=None, rotations=None, opacity=None, time_emb=None, cam_no=None, deform_embedding=None, embeddings=None, sh_coefs=None, iter=None, num_down_emb_c=30, num_down_emb_f=30):
         pts, scales, rotations, opacity = point[:, :3], scales[:,:3], rotations[:,:4], opacity[:,:1]
-        
+
         if type(cam_no) == type(None):
             offset = torch.masked_select(self.offsets, self.offsets.ne(0)).mean()
             offset[torch.isnan(offset)] = 0
@@ -110,15 +125,34 @@ class deform_network(nn.Module):
         time_emb += offset
 
         use_anneal = self.args.use_anneal
-        coef = 1 if not use_anneal else np.clip(iter/1000,0,1) 
+        coef = 1 if not use_anneal else np.clip(iter/1000,0,1)
         coef_c = 1 if not use_anneal else np.clip((iter-self.args.deform_from_iter)/1000,0,1)
         coef_o = 1 if not use_anneal else np.clip((iter-self.args.deform_from_iter)/1000,0,1)
         coef_s = 1 if not use_anneal else np.clip((iter-self.args.deform_from_iter)/1000,0,1)
 
-        hidden = self.query_time(pts, scales, rotations, time_emb, deform_embedding, embeddings, sh_coefs, iter, self.feature_out_c, self.args.use_coarse_temporal_embedding, num_down_emb=num_down_emb_c).float()        
+        if self.use_motion_tokens:
+            t = time_emb[:, :1]
+            time_h = self.get_temporal_embed(t, num_down_emb_c)
+            shared_time_emb = time_h[0] if time_h.dim() == 2 else time_h
+
+            anchor_feat = deform_embedding if deform_embedding is not None else embeddings
+            dx, ds, dr, do, dc = self.motion_token(anchor_feat, shared_time_emb)
+
+            pts = pts + dx * coef
+            if not self.args.no_ds:
+                scales = scales + ds * coef * coef_s
+            if not self.args.no_dr:
+                rotations = rotations + dr * coef
+            if not self.args.no_do:
+                opacity = opacity + do * coef * coef_o
+            if not self.args.no_dc:
+                sh_coefs = sh_coefs + dc * coef_c
+            return pts, scales, rotations, opacity, sh_coefs
+
+        hidden = self.query_time(pts, scales, rotations, time_emb, deform_embedding, embeddings, sh_coefs, iter, self.feature_out_c, self.args.use_coarse_temporal_embedding, num_down_emb=num_down_emb_c).float()
         pts, scales, rotations, opacity, sh_coefs = self.deform(hidden, pts, scales, rotations, opacity, sh_coefs,\
             self.pos_deform_c, self.scales_deform_c, self.rotations_deform_c, self.opacity_deform_c, self.rgb_deform_c, coef, coef_c, coef_o, coef_s)
-    
+
         return pts, scales, rotations, opacity, sh_coefs
     
     def get_mlp_parameters(self):

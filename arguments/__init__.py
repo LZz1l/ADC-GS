@@ -106,6 +106,13 @@ class ModelHiddenParams(ParamGroup):
         self.voxel_size_init = 0.5
         self.voxel_size_compress = 0.001
         self.use_significance_weight = False
+
+        # Motion-Causal Token Compression
+        self.use_motion_tokens = False
+        self.num_motion_tokens = 32
+        self.motion_token_dim = 64
+        self.motion_token_hidden = 128
+        self.motion_residual_hidden = 32
         super().__init__(parser, "ModelHiddenParams")
         
 class OptimizationParams(ParamGroup):
@@ -206,7 +213,12 @@ class OptimizationParams(ParamGroup):
         self.rate_control_start_iter = 20_000
         self.lambda_rate_control = 0.001
         self.compress_start_iter = 15_000
-        
+
+        # Motion-Causal Token losses
+        self.lambda_motion_sparse = 1e-3
+        self.lambda_motion_res = 1e-2
+        self.motion_loss_start_iter = 9_000
+
         super().__init__(parser, "Optimization Parameters")
 
 def get_combined_args(parser : ArgumentParser):
